@@ -7,7 +7,7 @@ REST API for managing promo codes and activating them by email. The service enfo
 ![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?logo=prisma)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql)
 
-> **Implementation status:** the database schema, API contract, and runtime infrastructure are ready. Feature modules (`promo-codes`, `activations`) are still in progress; the [API](#api) section describes the target behavior.
+> **Status:** all endpoints described in the [API](#api) section are implemented and covered by end-to-end tests.
 
 ## Features
 
@@ -169,7 +169,7 @@ Example error response:
 ```json
 {
   "statusCode": 409,
-  "message": "Promo code activation limit reached",
+  "message": "Promo code \"SUMMER20\" activation limit reached",
   "error": "Conflict"
 }
 ```
