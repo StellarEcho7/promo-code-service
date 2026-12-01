@@ -7,7 +7,7 @@ REST API for managing promo codes and activating them by email. The service enfo
 ![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?logo=prisma)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql)
 
-> **Implementation status:** the database schema, initial migration, and API contract are ready. Controllers, DTOs, and services are still in progress; the [API](#api) section describes the target behavior.
+> **Implementation status:** the database schema, API contract, and runtime infrastructure are ready. Feature modules (`promo-codes`, `activations`) are still in progress; the [API](#api) section describes the target behavior.
 
 ## Features
 
@@ -17,7 +17,8 @@ REST API for managing promo codes and activating them by email. The service enfo
 - one activation per promo code and email pair;
 - reject activations beyond the limit or after expiry;
 - concurrency-safe activation enforced at the database level;
-- Prisma migrations and request validation.
+- validated environment configuration and Prisma migrations;
+- Swagger documentation, health check, Docker Compose, and CI.
 
 Update and delete endpoints are intentionally out of scope: the assignment only requires create, read, and list operations.
 
@@ -27,7 +28,8 @@ Update and delete endpoints are intentionally out of scope: the assignment only 
 - **NestJS 11**
 - **Prisma 7** + `@prisma/adapter-pg`
 - **PostgreSQL 14+**
-- `class-validator`, `class-transformer`, `@nestjs/config`
+- `class-validator`, `class-transformer`, `@nestjs/config`, Joi
+- Swagger, Helmet, Jest, Supertest, Docker Compose, GitHub Actions
 
 ## Data Model
 
@@ -67,7 +69,9 @@ Key constraints:
 
 ## API
 
-Base URL: `http://localhost:3000`. Payloads are JSON. Authentication is not required.
+Base URL: `http://localhost:3000/api/v1`. Payloads are JSON. Authentication is not required.
+
+Swagger UI is available at `http://localhost:3000/docs`.
 
 ### `POST /promo-codes`
 
@@ -170,6 +174,20 @@ Example error response:
 }
 ```
 
+### `GET /health`
+
+Checks the service and database connection. This endpoint is excluded from the global `/api/v1` prefix.
+
+```json
+{
+  "status": "ok",
+  "database": "up",
+  "timestamp": "2026-12-02T12:00:00.000Z"
+}
+```
+
+Returns `503 Service Unavailable` when the database cannot be reached.
+
 ## Validation Rules
 
 | Field | Rule |
@@ -179,6 +197,8 @@ Example error response:
 | `activationLimit` | integer greater than or equal to 1 |
 | `expiresAt` | ISO 8601 date; must be in the future at creation time |
 | `email` | valid email address, at most 320 characters; normalized to lowercase |
+
+Global `ValidationPipe` uses `whitelist`, `forbidNonWhitelisted`, and `transform`, so unknown fields are rejected and payloads are converted to DTO types.
 
 ## Concurrency and Integrity
 
@@ -192,6 +212,16 @@ Activation runs in a single transaction:
 
 This approach prevents two concurrent requests from exceeding the limit or creating a duplicate. Application checks are additionally backed by PostgreSQL `UNIQUE` and `CHECK` constraints.
 
+## Runtime Infrastructure
+
+- **Environment validation** — Joi validates `NODE_ENV`, `PORT`, and `DATABASE_URL` at startup; the process fails fast on invalid configuration.
+- **Prisma lifecycle** — a global `PrismaService` uses the `PrismaPg` adapter, connects on module init, and disconnects on shutdown.
+- **Global error handling** — Prisma errors are mapped to HTTP responses (`P2002` → `409`, `P2025` → `404`, `P2034` → `409`).
+- **Swagger** — interactive API documentation at `/docs`.
+- **Health check** — `GET /health` verifies the database connection.
+- **Security headers** — Helmet is enabled globally.
+- **Graceful shutdown** — Nest shutdown hooks close the Prisma connection.
+
 ## Getting Started
 
 ### Requirements
@@ -199,6 +229,7 @@ This approach prevents two concurrent requests from exceeding the limit or creat
 - Node.js 22.18+ (required by Prisma 7)
 - PostgreSQL 14+
 - npm
+- Docker Compose (optional, for the local database)
 
 ### 1. Install dependencies
 
@@ -208,26 +239,7 @@ npm install
 
 The `postinstall` hook generates Prisma Client into `src/generated/prisma`.
 
-### 2. Set up the database
-
-Using Docker:
-
-```bash
-docker run --name promo-codes-db \
-  -e POSTGRES_USER=postgres \
-  -e POSTGRES_PASSWORD=postgres \
-  -e POSTGRES_DB=promo_codes \
-  -p 5432:5432 \
-  -d postgres:16
-```
-
-Or create a database in an existing PostgreSQL instance:
-
-```sql
-CREATE DATABASE promo_codes;
-```
-
-### 3. Configure environment variables
+### 2. Configure environment variables
 
 ```bash
 cp .env.example .env
@@ -241,8 +253,23 @@ Copy-Item .env.example .env
 
 | Variable | Purpose | Example |
 | --- | --- | --- |
+| `NODE_ENV` | Runtime environment | `development` |
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://postgres:postgres@localhost:5432/promo_codes?schema=public` |
 | `PORT` | HTTP server port | `3000` |
+
+### 3. Start the database
+
+Using Docker Compose:
+
+```bash
+npm run db:up
+```
+
+Or create a database in an existing PostgreSQL instance:
+
+```sql
+CREATE DATABASE promo_codes;
+```
 
 ### 4. Run migrations
 
@@ -258,11 +285,10 @@ Create a new migration after changing the schema:
 npm run prisma:migrate -- --name <migration-name>
 ```
 
-Additional commands:
+Optional demo data:
 
 ```bash
-npm run prisma:generate   # regenerate the Prisma Client
-npm run prisma:studio     # open Prisma Studio
+npm run prisma:seed
 ```
 
 ### 5. Start the server
@@ -271,9 +297,23 @@ npm run prisma:studio     # open Prisma Studio
 npm run start:dev
 ```
 
-The API is available at `http://localhost:3000`.
+The API is available at `http://localhost:3000/api/v1`, Swagger at `http://localhost:3000/docs`, and the health check at `http://localhost:3000/health`.
 
 ## Tests
+
+Start the isolated test database first:
+
+```bash
+npm run db:test:up
+```
+
+Optionally copy the test environment template if you need a custom test database URL:
+
+```bash
+cp .env.test.example .env.test
+```
+
+Then run:
 
 ```bash
 npm test          # unit tests
@@ -281,31 +321,45 @@ npm run test:e2e  # e2e HTTP contract tests
 npm run test:cov  # coverage
 ```
 
+E2E tests use `TEST_DATABASE_URL` from `.env.test` or default to `postgresql://postgres:postgres@localhost:5433/promo_codes_test`. Jest global setup applies migrations automatically.
+
 Before submitting changes:
 
 ```bash
-npm run lint
+npm run lint:check
 npm run format
 npm test
+npm run test:e2e
 ```
+
+Continuous integration runs the same checks in GitHub Actions with a PostgreSQL service container.
 
 ## Project Structure
 
 ```text
 .
+├── .github/workflows/ci.yml   # lint, tests, build
 ├── prisma/
 │   ├── schema.prisma          # models and constraints
+│   ├── seed.ts                # demo data
 │   └── migrations/            # versioned migrations
 ├── src/
 │   ├── activations/           # activations
-│   ├── promo-codes/           # promo codes
+│   ├── common/                # shared filters and utilities
+│   ├── config/                # environment validation
 │   ├── generated/prisma/      # generated client (gitignored)
+│   ├── health/                # health endpoint
+│   ├── prisma/                # Prisma module and service
+│   ├── promo-codes/           # promo codes
 │   ├── app.module.ts
+│   ├── app.setup.ts           # shared app configuration
 │   └── main.ts
-├── test/                      # e2e tests
+├── test/                      # e2e tests and test setup
 ├── AGENTS.md                  # AI agent guidelines
+├── compose.yaml               # development and test databases
 ├── prisma.config.ts
 ├── .env.example
+├── .env.test.example
 └── package.json
 ```
 
@@ -316,4 +370,5 @@ npm test
 - **Input normalization**: codes are uppercased and emails are lowercased, making uniqueness checks predictable.
 - **Denormalized counter** `activation_count` enables atomic limit checks without an expensive `COUNT(*)` on every activation.
 - **Database constraints** duplicate business validation and protect data from application bugs.
+- **Versioned API prefix** `/api/v1` keeps the public contract stable while the service evolves.
 - **No authentication, frontend, or deployment** — intentionally out of scope for the assignment.
