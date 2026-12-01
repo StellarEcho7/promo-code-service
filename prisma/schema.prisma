@@ -1,0 +1,37 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// A discount code that can be activated by users.
+model PromoCode {
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique @db.VarChar(64)
+  discountPercent Int      @map("discount_percent")
+  activationLimit Int      @map("activation_limit")
+  activationCount Int      @default(0) @map("activation_count")
+  expiresAt       DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  activations Activation[]
+
+  @@map("promo_codes")
+}
+
+/// A successful activation of a promo code by an email address.
+model Activation {
+  id          String   @id @default(uuid()) @db.Uuid
+  promoCodeId String   @map("promo_code_id") @db.Uuid
+  email       String   @db.VarChar(320)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  promoCode PromoCode @relation(fields: [promoCodeId], references: [id], onDelete: Cascade)
+
+  @@unique([promoCodeId, email])
+  @@map("activations")
+}

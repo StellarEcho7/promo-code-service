@@ -4,6 +4,6 @@ import { PromoCodesService } from './promo-codes.service';
 
 @Module({
   controllers: [PromoCodesController],
-  providers: [PromoCodesService]
+  providers: [PromoCodesService],
 })
 export class PromoCodesModule {}

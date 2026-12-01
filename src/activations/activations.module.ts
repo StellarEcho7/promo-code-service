@@ -4,6 +4,6 @@ import { ActivationsService } from './activations.service';
 
 @Module({
   controllers: [ActivationsController],
-  providers: [ActivationsService]
+  providers: [ActivationsService],
 })
 export class ActivationsModule {}
